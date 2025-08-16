@@ -1,0 +1,187 @@
+/* Vocaloid Chess Single-file React component (Tailwind-ready)
+
+Features:
+
+Full 8x8 chessboard UI
+
+Piece movement rules for pawn/rook/knight/bishop/queen/king
+
+Pawn double-move from starting rank, captures, promotion (auto to queen or choose)
+
+Move validation that prevents leaving your king in check
+
+Check / Checkmate / Stalemate detection
+
+Undo & New Game
+
+Vocaloid-themed piece names and little avatars (no external images required)
+
+
+Usage: paste into a React app (Create React App / Vite) and render <VocaloidChess />. Tailwind classes are used for quick styling; if Tailwind isn't available the component will still work with minimal layout.
+
+Notes: This aims for clarity and a fun Vocaloid theme. Castling and en-passant are intentionally omitted to keep the engine compact. */
+
+import React, { useEffect, useState } from "react";
+
+// Helper to create a piece const piece = (type, color, name, short, emoji) => ({ type, color, name, short, emoji });
+
+function initialBoard() { // board[row][col] where row 0 is black's back rank (top), row 7 is white's back rank (bottom) const empty = () => Array.from({ length: 8 }, () => null); const board = Array.from({ length: 8 }, empty);
+
+// Black major pieces (row 0) board[0] = [ piece("r", "b", "KAITO", "Kt", "🎧"), piece("n", "b", "Gackpoid (Gakupo)", "Gk", "🎸"), piece("b", "b", "Yuzuki Yukari", "Yy", "🌙"), piece("q", "b", "Teto", "Te", "🔥"), piece("k", "b", "Oliver", "Ov", "🎤"), piece("b", "b", "Lily", "Li", "🌸"), piece("n", "b", "SeeU", "Se", "🌊"), piece("r", "b", "KAITO (alt)", "Ka", "🎧"), ]; // Black pawns (row 1) for (let c = 0; c < 8; c++) board[1][c] = piece("p", "b", Shadow Pawn ${c + 1}, "p", "🎶");
+
+// White pawns (row 6) for (let c = 0; c < 8; c++) board[6][c] = piece("p", "w", Miku Pawn ${c + 1}, "P", "🎵");
+
+// White major pieces (row 7) board[7] = [ piece("r", "w", "MEIKO", "Me", "🎙️"), piece("n", "w", "IA", "Ia", "🔊"), piece("b", "w", "Kagamine Rin", "Rin", "⭐"), piece("q", "w", "Megurine Luka", "Luka", "💠"), piece("k", "w", "Hatsune Miku", "Miku", "🌟"), piece("b", "w", "Kagamine Len", "Len", "⚡"), piece("n", "w", "GUMI", "Gu", "🍵"), piece("r", "w", "KAITO (alt2)", "Kt2", "🎧"), ];
+
+return board; }
+
+// Deep clone board (simple objects only) function cloneBoard(b) { return b.map((row) => row.map((cell) => (cell ? { ...cell } : null))); }
+
+// Utility: inside board const inside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+// Find king position for a color function findKing(b, color) { for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const p = b[r][c]; if (p && p.type === 'k' && p.color === color) return [r, c]; } return null; }
+
+// Generate pseudo-legal moves for a piece at (r,c) not considering leaving king in check function genPseudoMoves(b, r, c) { const p = b[r][c]; if (!p) return []; const moves = []; const color = p.color; const enemy = color === 'w' ? 'b' : 'w';
+
+if (p.type === 'p') { const dir = color === 'w' ? -1 : 1; // white moves up (decreasing row) const startRow = color === 'w' ? 6 : 1; // forward 1 const r1 = r + dir; if (inside(r1, c) && !b[r1][c]) moves.push({ from: [r, c], to: [r1, c] }); // forward 2 const r2 = r + dir * 2; if (r === startRow && inside(r2, c) && !b[r1][c] && !b[r2][c]) moves.push({ from: [r, c], to: [r2, c] }); // captures for (const dc of [-1, 1]) { const cc = c + dc; if (inside(r1, cc) && b[r1][cc] && b[r1][cc].color === enemy) moves.push({ from: [r, c], to: [r1, cc] }); } // (en-passant omitted) }
+
+if (p.type === 'n') { const deltas = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]; for (const [dr, dc] of deltas) { const rr = r + dr, cc = c + dc; if (!inside(rr, cc)) continue; if (!b[rr][cc] || b[rr][cc].color !== color) moves.push({ from: [r, c], to: [rr, cc] }); } }
+
+if (p.type === 'b' || p.type === 'r' || p.type === 'q') { const dirs = []; if (p.type === 'b' || p.type === 'q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]); if (p.type === 'r' || p.type === 'q') dirs.push([-1,0],[1,0],[0,-1],[0,1]); for (const [dr, dc] of dirs) { let rr = r + dr, cc = c + dc; while (inside(rr, cc)) { if (!b[rr][cc]) { moves.push({ from: [r, c], to: [rr, cc] }); } else { if (b[rr][cc].color !== color) moves.push({ from: [r, c], to: [rr, cc] }); break; // blocked } rr += dr; cc += dc; } } }
+
+if (p.type === 'k') { for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) { if (dr === 0 && dc === 0) continue; const rr = r + dr, cc = c + dc; if (!inside(rr, cc)) continue; if (!b[rr][cc] || b[rr][cc].color !== color) moves.push({ from: [r, c], to: [rr, cc] }); } // castling omitted for brevity }
+
+return moves; }
+
+// Check if square (tr,tc) is attacked by a given color function isSquareAttacked(b, tr, tc, byColor) { // brute force: check every piece of byColor and see if any pseudo move lands on (tr,tc) for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const p = b[r][c]; if (!p || p.color !== byColor) continue; const moves = genPseudoMoves(b, r, c); if (moves.some(m => m.to[0] === tr && m.to[1] === tc)) return true; } return false; }
+
+// Apply a move (returns new board). Optionally perform promotion to given type (q/r/b/n) function applyMove(b, move, promotion = null) { const nb = cloneBoard(b); const [fr, fc] = move.from; const [tr, tc] = move.to; const p = nb[fr][fc]; nb[fr][fc] = null; // handle promotion if (p.type === 'p' && (tr === 0 || tr === 7)) { const promType = promotion || 'q'; nb[tr][tc] = { ...p, type: promType }; } else { nb[tr][tc] = p ? { ...p } : null; } return nb; }
+
+// Get all legal moves for color (filtering out moves that leave king in check) function getAllLegalMoves(b, color) { const moves = []; for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) { const p = b[r][c]; if (!p || p.color !== color) continue; const pseudo = genPseudoMoves(b, r, c); for (const m of pseudo) { // if pawn promotion, consider promotion options (we'll treat as queen by default during move check) const trial = applyMove(b, m, 'q'); const kingPos = findKing(trial, color); if (!kingPos) continue; // shouldn't happen const [kr, kc] = kingPos; if (!isSquareAttacked(trial, kr, kc, color === 'w' ? 'b' : 'w')) moves.push(m); } } return moves; }
+
+// Utility to pretty coordinate const coordName = (r, c) => String.fromCharCode(97 + c) + (8 - r);
+
+// Main React component export default function VocaloidChess() { const [board, setBoard] = useState(() => initialBoard()); const [turn, setTurn] = useState('w'); const [selected, setSelected] = useState(null); // [r,c] const [legal, setLegal] = useState([]); // array of [r,c] const [history, setHistory] = useState([]); // snapshots for undo const [status, setStatus] = useState('White (Vocaloid Fleet) to move'); const [capturedW, setCapturedW] = useState([]); const [capturedB, setCapturedB] = useState([]);
+
+useEffect(() => { updateStatus(); // eslint-disable-next-line react-hooks/exhaustive-deps }, [board, turn]);
+
+function resetGame() { setBoard(initialBoard()); setTurn('w'); setSelected(null); setLegal([]); setHistory([]); setCapturedW([]); setCapturedB([]); setStatus('White (Vocaloid Fleet) to move'); }
+
+function updateStatus() { const enemy = turn === 'w' ? 'b' : 'w'; const allLegal = getAllLegalMoves(board, turn); const kingPos = findKing(board, turn); const inCheck = kingPos ? isSquareAttacked(board, kingPos[0], kingPos[1], enemy) : false; if (allLegal.length === 0) { if (inCheck) setStatus(${turn === 'w' ? 'White' : 'Black'} is checkmated — ${turn === 'w' ? 'Black' : 'White'} wins!); else setStatus('Stalemate — draw'); } else { setStatus(${turn === 'w' ? 'White' : 'Black'} to move${inCheck ? ' — CHECK!' : ''}); } }
+
+function handleSquareClick(r, c) { const cell = board[r][c]; // If a legal move target is clicked if (selected) { const selKey = ${selected[0]}_${selected[1]}; const found = legal.some(([lr, lc]) => lr === r && lc === c); if (found) { // make move const mv = { from: [...selected], to: [r, c] }; const prevBoard = cloneBoard(board); const captured = board[r][c]; const newBoard = applyMove(board, mv, 'q'); // auto queen-promote for simplicity // update captured lists if (captured) { if (captured.color === 'w') setCapturedW(prev => [...prev, captured]); else setCapturedB(prev => [...prev, captured]); } setHistory(h => [...h, { board: prevBoard, turn }]); setBoard(newBoard); setSelected(null); setLegal([]); setTurn(t => t === 'w' ? 'b' : 'w'); return; } }
+
+// Otherwise, if clicked piece of current player's color, select it
+if (cell && cell.color === turn) {
+  setSelected([r, c]);
+  // compute legal moves for this piece only
+  const pseudo = genPseudoMoves(board, r, c);
+  const legalMoves = [];
+  for (const m of pseudo) {
+    const trial = applyMove(board, m, 'q');
+    const kingPos = findKing(trial, cell.color);
+    if (!kingPos) continue;
+    if (!isSquareAttacked(trial, kingPos[0], kingPos[1], cell.color === 'w' ? 'b' : 'w')) legalMoves.push(m.to);
+  }
+  setLegal(legalMoves);
+} else {
+  // clicked empty square or enemy piece that's not selectable — clear selection
+  setSelected(null);
+  setLegal([]);
+}
+
+}
+
+function undo() { if (history.length === 0) return; const last = history[history.length - 1]; setBoard(last.board); setTurn(last.turn); setHistory(h => h.slice(0, -1)); setSelected(null); setLegal([]); }
+
+// Simple render helpers const squareColor = (r, c) => ((r + c) % 2 === 0 ? 'bg-gray-100' : 'bg-green-700');
+
+return ( <div className="p-4 max-w-5xl mx-auto"> <h1 className="text-2xl font-bold mb-2">Vocaloid Chess 🎶</h1> <div className="flex gap-4"> <div> <div className="board grid grid-cols-8 border-4" style={{ width: 520, height: 520 }}> {board.map((row, r) => row.map((cell, c) => { const isSelected = selected && selected[0] === r && selected[1] === c; const isLegal = legal.some(([lr, lc]) => lr === r && lc === c); return ( <div key={${r}_${c}} onClick={() => handleSquareClick(r, c)} className={flex items-center justify-center relative ${squareColor(r, c)} cursor-pointer border}>
+
+{/* highlight legal moves */}
+              {isLegal && (
+                <div className="absolute w-8 h-8 rounded-full opacity-90 border-2 border-yellow-300" />
+              )}
+
+              {/* selection outline */}
+              {isSelected && (
+                <div className="absolute inset-0 ring-4 ring-indigo-400 rounded-sm" />
+              )}
+
+              {cell ? (
+                <div className="flex flex-col items-center justify-center select-none">
+                  <div className={`w-12 h-12 rounded-full flex items-center justify-center text-xs font-bold ${cell.color === 'w' ? 'bg-white text-black' : 'bg-black text-white'}`}>
+                    <span className="text-sm">{cell.emoji}</span>
+                  </div>
+                  <div className="text-xs mt-1 text-center truncate w-16">{cell.short}</div>
+                </div>
+              ) : null}
+
+              <div className="absolute left-1 top-1 text-[10px] opacity-60">{coordName(r, c)}</div>
+            </div>
+          );
+        }))}
+      </div>
+
+      <div className="mt-2 flex gap-2 items-center">
+        <button onClick={resetGame} className="px-3 py-1 rounded bg-indigo-600 text-white">New Game</button>
+        <button onClick={undo} className="px-3 py-1 rounded bg-gray-600 text-white">Undo</button>
+        <div className="ml-4 text-sm font-medium">Status: <span className="font-bold">{status}</span></div>
+      </div>
+    </div>
+
+    <div className="w-72">
+      <div className="p-3 border rounded mb-3">
+        <h2 className="font-semibold">Turn</h2>
+        <div className="mt-2 text-lg">{turn === 'w' ? 'White — Vocaloid Fleet' : 'Black — Shadow Vocaloids'}</div>
+      </div>
+
+      <div className="p-3 border rounded mb-3">
+        <h2 className="font-semibold">Captured Pieces</h2>
+        <div className="mt-2">
+          <div className="text-sm font-medium">White captured:</div>
+          <div className="flex gap-1 mt-1 flex-wrap">{capturedW.map((p, i) => (
+            <div key={i} className="text-xs p-1 border rounded">{p.short}</div>
+          ))}</div>
+          <div className="text-sm font-medium mt-2">Black captured:</div>
+          <div className="flex gap-1 mt-1 flex-wrap">{capturedB.map((p, i) => (
+            <div key={i} className="text-xs p-1 border rounded">{p.short}</div>
+          ))}</div>
+        </div>
+      </div>
+
+      <div className="p-3 border rounded">
+        <h2 className="font-semibold">Piece Gallery</h2>
+        <div className="mt-2 text-sm leading-relaxed">
+          This board uses Vocaloid characters as chess pieces — each piece shows a small avatar and a short code.
+          Click your pieces to see legal moves. Promotions default to Queen (Megurine Luka / Teto) for simplicity.
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
+          {/* Quick legend: list major characters */}
+          <div className="p-2 border rounded">
+            <div className="font-semibold">White pieces</div>
+            <div className="text-xs">King — Hatsune Miku (Miku)</div>
+            <div className="text-xs">Queen — Megurine Luka (Luka)</div>
+            <div className="text-xs">Rooks — MEIKO, KAITO</div>
+            <div className="text-xs">Bishops — Kagamine Rin/Len</div>
+            <div className="text-xs">Knights — IA, GUMI</div>
+          </div>
+          <div className="p-2 border rounded">
+            <div className="font-semibold">Black pieces</div>
+            <div className="text-xs">King — Oliver</div>
+            <div className="text-xs">Queen — Teto</div>
+            <div className="text-xs">Rooks — KAITO, KAITO(alt)</div>
+            <div className="text-xs">Bishops — Yuzuki Yukari, Lily</div>
+            <div className="text-xs">Knights — Gackpoid, SeeU</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <footer className="mt-4 text-xs opacity-80">Tip: This is a themed chess engine with simplified rules (no castling/en-passant). Want AI opponent, images for each Vocaloid, sound effects, or custom piece mapping? Say the word — I can add it.</footer>
+</div>
+
+); }
+
